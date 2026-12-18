@@ -1,0 +1,41 @@
+{
+  "project": "OIDC Credential Provider for Windows 11",
+  "client": "XPTO",
+  "identityProvider": "Keycloak (https://sso.xpto.com.br)",
+  "reviewDate": "2026-09-24",
+  "archiveVersion": "1.1.0",
+  "archivePackage": "OIDC_Credential_Provider_Win11_Update.zip",
+  "documentation": "docs/REVISAO_WINDOWS11_KEYCLOAK_SEGURANCA.md",
+  "modifiedFiles": [
+    "include/helpers.h",
+    "include/ConfigurationManager.h",
+    "include/OIDCAuthentication.h",
+    "src/Helpers.cpp",
+    "src/ConfigurationManager.cpp",
+    "src/OIDCAuthentication.cpp",
+    "src/OIDCCredential.cpp",
+    "src/dllmain.cpp",
+    "resources/settings.json",
+    "scripts/Register-OIDC.ps1",
+    ".github/workflows/build.yml",
+    ".github/workflows/release.yml",
+    "build.ps1",
+    "setup_webview2_sdk.ps1",
+    "setup_webview2_sdk.bat",
+    "OIDCCredentialProvider.vcxproj",
+    "OIDCCredentialProviderInstaller.vcxproj"
+  ],
+  "removedFiles": [
+    "src/Dll.cpp"
+  ],
+  "keyEnhancements": [
+    "Implemented real LSA Negotiate credential packing (KerbInteractiveUnlockLogonPack)",
+    "Added JIT local Windows user provisioning (NetAPI32 / NetUserAdd)",
+    "Added automatic local Administrator elevation for windows-admin-24h group members",
+    "Added dynamic SID resolution for Users and Administrators (language-independent)",
+    "Restricted local callback HTTP listener to 127.0.0.1 (INADDR_LOOPBACK)",
+    "Fixed UTF-16 body bug in WinHTTP requests (converted to standards-compliant UTF-8)",
+    "Configured pre-sets for Keycloak sso.xpto.com.br",
+    "Fixed CI/CD build workflows and toolchain configuration for Visual Studio 2022 and Windows 11 SDK"
+  ]
+}

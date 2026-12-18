@@ -1,0 +1,101 @@
+name: Build Enterprise OIDC Credential Provider
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  BUILD_TYPE: Release
+  SOLUTION_FILE_PATH: .
+
+jobs:
+  build:
+    runs-on: windows-2022
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Add MSBuild to PATH
+      uses: microsoft/setup-msbuild@v1.3
+      
+    - name: Setup WebView2 SDK
+      run: |
+        powershell -ExecutionPolicy Bypass -File .\setup_webview2_sdk.ps1
+      shell: cmd
+      
+    - name: Build OIDC Test Application
+      run: |
+        msbuild OIDCCredentialProviderTestApp.vcxproj /p:Configuration=Release /p:Platform=x64 /v:minimal
+      shell: cmd
+      
+    - name: Build OIDC Credential Provider
+      run: |
+        msbuild OIDCCredentialProvider.vcxproj /p:Configuration=Release /p:Platform=x64 /v:minimal
+      shell: cmd
+      
+    - name: Upload Build Artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: enterprise-oidc-provider-release
+        path: |
+          x64/Release/
+          !x64/Release/**/*.pdb
+          !x64/Release/**/obj/**
+          
+    - name: Upload Debug Symbols
+      uses: actions/upload-artifact@v4
+      with:
+        name: enterprise-oidc-provider-symbols
+        path: |
+          x64/Release/**/*.pdb
+          
+  test:
+    runs-on: windows-2022
+    needs: build
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Download Build Artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: enterprise-oidc-provider-release
+        path: release-artifacts/
+        
+    - name: Test Application Verification
+      run: |
+        # Verify DLL and Test App were built
+        $dll = Get-ChildItem -Path "release-artifacts" -Filter "OIDCCredentialProvider.dll" -Recurse
+        $exe = Get-ChildItem -Path "release-artifacts" -Filter "OIDCCredentialProviderTestApp.exe" -Recurse
+        if ($dll -and $exe) {
+            Write-Host "Artifacts verified successfully!" -ForegroundColor Green
+        } else {
+            Write-Host "Missing expected build artifacts" -ForegroundColor Red
+            exit 1
+        }
+      shell: powershell
+      
+  security-scan:
+    runs-on: windows-2022
+    needs: build
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Download Build Artifacts
+      uses: actions/download-artifact@v4
+      with:
+        name: enterprise-oidc-provider-release
+        path: build/Release/
+        
+    - name: Run Security Analysis
+      run: |
+        # Placeholder for security scanning tools
+        # Could integrate with Microsoft Security DevOps, CodeQL, etc.
+        echo "Security scan placeholder"
+      shell: powershell
