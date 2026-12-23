@@ -1,26 +1,26 @@
 {
-    "version":  "0.1.0",
+    "version":  "0.2.0",
     "metadata":  {
                      "name":  "OIDC Credential Provider",
                      "description":  "Windows Credential Provider for OIDC authentication",
                      "releaseStage":  "Alpha",
-                     "buildNumber":  4,
-                     "lastUpdated":  "2025-09-22",
-                     "gitCommit":  "482395b",
+                     "buildNumber":  1,
+                     "lastUpdated":  "2026-12-23",
+                     "gitCommit":  "0db9278",
                      "gitBranch":  "main"
                  },
     "components":  {
                        "credentialProvider":  {
-                                                  "fileVersion":  "0.1.0.4",
-                                                  "productVersion":  "0.1.0"
+                                                  "fileVersion":  "0.2.0.1",
+                                                  "productVersion":  "0.2.0"
                                               },
                        "testApplication":  {
-                                               "fileVersion":  "0.1.0.4",
-                                               "productVersion":  "0.1.0"
+                                               "fileVersion":  "0.2.0.1",
+                                               "productVersion":  "0.2.0"
                                            },
                        "installer":  {
-                                         "packageVersion":  "0.1.0",
-                                         "upgradeCode":  "12345678-1234-1234-1234-123456789012"
+                                         "packageVersion":  "0.2.0",
+                                         "upgradeCode":  "e9d98391-7dc2-478d-a155-dfe87ab18d65"
                                      }
                    },
     "versioning":  {

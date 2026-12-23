@@ -5,27 +5,27 @@
 
 // Product version information
 #define PRODUCT_VERSION_MAJOR 0
-#define PRODUCT_VERSION_MINOR 1
+#define PRODUCT_VERSION_MINOR 2
 #define PRODUCT_VERSION_PATCH 0
-#define PRODUCT_VERSION_BUILD 4
+#define PRODUCT_VERSION_BUILD 1
 
 // Version strings
-#define PRODUCT_VERSION_STRING "0.1.0.4"
-#define PRODUCT_VERSION_STRING_SHORT "0.1.0"
+#define PRODUCT_VERSION_STRING "0.2.0.1"
+#define PRODUCT_VERSION_STRING_SHORT "0.2.0"
 #define PRODUCT_RELEASE_STAGE "Alpha"
 
 // File version (for Windows resources)
 #define VERSION_MAJOR 0
-#define VERSION_MINOR 1
+#define VERSION_MINOR 2
 #define VERSION_PATCH 0
-#define VERSION_BUILD 4
+#define VERSION_BUILD 1
 
 // Version as comma-separated values for VERSIONINFO
-#define VERSION_CSV 0,1,0,4
+#define VERSION_CSV 0,2,0,1
 
 // Build metadata
-#define BUILD_DATE "2025-09-22"
-#define GIT_COMMIT "482395b"
+#define BUILD_DATE "2026-12-23"
+#define GIT_COMMIT "0db9278"
 #define GIT_BRANCH "main"
 
 // Company and product information

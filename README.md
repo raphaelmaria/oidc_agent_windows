@@ -1,6 +1,6 @@
 # OIDC Credential Provider for Windows
 
-[![Version](https://img.shields.io/badge/version-0.1.0-red)]
+[![Version](https://img.shields.io/badge/version-0.2.0-red)]
 
 A Windows Credential Provider that enables OIDC (OpenID Connect) authentication on the Windows login screen. This credential provider integrates with your organization's OIDC identity provider to provide secure, modern authentication directly from the Windows lock screen.
 

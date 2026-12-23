@@ -22,7 +22,7 @@
   <Package Name="OIDC Credential Provider"
            Language="1033"
            Codepage="1252"
-           Version="0.1.0"
+           Version="0.2.0"
            Manufacturer="XPTO"
            UpgradeCode="e9d98391-7dc2-478d-a155-dfe87ab18d65"
            Scope="perMachine">
