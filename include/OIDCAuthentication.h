@@ -42,6 +42,14 @@ public:
     // HRESULT_FROM_WIN32(ERROR_INVALID_PARAMETER) (invalid_scope), the WinHTTP error for network/TLS
     // failures, or E_FAIL. GetLastErrorDescription() carries Keycloak's error text when there is one.
     HRESULT StartDeviceAuthorization(DeviceAuthorization& deviceAuth);
+    // Keycloak Direct Access Grant (grant_type=password) for SSO-password sign-in on the tile.
+    // S_OK with the access token; HRESULT_FROM_WIN32(ERROR_LOGON_FAILURE) when Keycloak refuses the user
+    // (invalid_grant: wrong password, disabled account, pending required action); E_ACCESSDENIED for
+    // invalid_client; HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED) when Direct access grants are off on the client.
+    // A network / TLS failure returns the WinHTTP error and LastFailureWasNetwork() is true.
+    HRESULT AuthenticateWithPassword(PCWSTR pszUsername, PCWSTR pszPassword, PCWSTR pszOtp, std::wstring& accessToken);
+    bool LastFailureWasNetwork() const { return m_bLastNetworkFailure; }
+
     const std::wstring& GetLastErrorCode() const { return m_wstrLastError; }
     const std::wstring& GetLastErrorDescription() const { return m_wstrLastErrorDescription; }
     DevicePollResult PollDeviceToken(PCWSTR pszDeviceCode, std::wstring& accessToken, std::wstring& errorDescription);
@@ -118,6 +126,7 @@ private:
     std::wstring m_wstrScopes;      // space-separated, built by SetScopes
     std::wstring m_wstrLastError;            // OAuth "error" of the last failed request
     std::wstring m_wstrLastErrorDescription; // OAuth "error_description" of the last failed request
+    bool m_bLastNetworkFailure = false;      // last request never got an answer from Keycloak
     
     HINTERNET m_hSession;
     BOOL m_bInitialized;

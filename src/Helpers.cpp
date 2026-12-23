@@ -119,22 +119,15 @@ HRESULT RetrieveNegotiateAuthPackage(ULONG* pulAuthPackage)
     HRESULT hr = HRESULT_FROM_NT(status);
     if (SUCCEEDED(hr))
     {
+        // Negotiate (as in the Microsoft sample provider): it handles local accounts itself and only uses
+        // Kerberos for domain accounts. Sending a local account to the Kerberos package on a computer
+        // that is not in a domain fails with STATUS_NO_LOGON_SERVERS (0xC000005E).
         LSA_STRING name;
-        name.Buffer = const_cast<PCHAR>(MICROSOFT_KERBEROS_NAME_A);
+        name.Buffer = const_cast<PCHAR>(NEGOSSP_NAME_A);
         name.Length = (USHORT)strlen(name.Buffer);
         name.MaximumLength = name.Length + 1;
         status = LsaLookupAuthenticationPackage(hLsa, &name, pulAuthPackage);
         hr = HRESULT_FROM_NT(status);
-
-        if (FAILED(hr))
-        {
-            // Fall back to Negotiate package
-            name.Buffer = const_cast<PCHAR>(NEGOSSP_NAME_A);
-            name.Length = (USHORT)strlen(name.Buffer);
-            name.MaximumLength = name.Length + 1;
-            status = LsaLookupAuthenticationPackage(hLsa, &name, pulAuthPackage);
-            hr = HRESULT_FROM_NT(status);
-        }
         LsaDeregisterLogonProcess(hLsa);
     }
     return hr;
@@ -156,14 +149,16 @@ static void UnicodeStringInit(PCWSTR pwz, UNICODE_STRING* pus)
     }
 }
 
-HRESULT KerbInteractiveUnlockLogonInit(PCWSTR pwzDomain, PCWSTR pwzUsername, PCWSTR pwzPassword, KERB_INTERACTIVE_UNLOCK_LOGON* pkiul)
+HRESULT KerbInteractiveUnlockLogonInit(PCWSTR pwzDomain, PCWSTR pwzUsername, PCWSTR pwzPassword,
+                                       CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, KERB_INTERACTIVE_UNLOCK_LOGON* pkiul)
 {
     if (!pkiul)
     {
         return E_POINTER;
     }
     ZeroMemory(pkiul, sizeof(*pkiul));
-    pkiul->Logon.MessageType = KerbInteractiveLogon;
+    // Winlogon expects the unlock message type when the workstation is being unlocked
+    pkiul->Logon.MessageType = (cpus == CPUS_UNLOCK_WORKSTATION) ? KerbWorkstationUnlockLogon : KerbInteractiveLogon;
     UnicodeStringInit(pwzDomain, &pkiul->Logon.LogonDomainName);
     UnicodeStringInit(pwzUsername, &pkiul->Logon.UserName);
     UnicodeStringInit(pwzPassword, &pkiul->Logon.Password);
@@ -174,11 +169,22 @@ static void UnicodeStringPack(const UNICODE_STRING& usIn, BYTE* rgbBuffer, ULONG
 {
     if (usIn.Buffer && usIn.Length > 0)
     {
+        // The serialization is handed to LSA in another process, so Buffer must hold the offset of the
+        // string from the start of the buffer, not an absolute pointer (an absolute pointer makes LSA
+        // read garbage and fail with STATUS_INVALID_PARAMETER and an empty user name)
+        if (*pcbOffset + usIn.MaximumLength > cbBuffer)
+        {
+            pusOut->Length = 0;
+            pusOut->MaximumLength = 0;
+            pusOut->Buffer = nullptr;
+            return;
+        }
+        WCHAR* pwzDest = (WCHAR*)(rgbBuffer + *pcbOffset);
+        CopyMemory(pwzDest, usIn.Buffer, usIn.Length);
+        pwzDest[usIn.Length / sizeof(WCHAR)] = L'\0';
         pusOut->Length = usIn.Length;
         pusOut->MaximumLength = usIn.MaximumLength;
-        pusOut->Buffer = (PWSTR)(rgbBuffer + *pcbOffset);
-        CopyMemory(pusOut->Buffer, usIn.Buffer, usIn.Length);
-        pusOut->Buffer[usIn.Length / sizeof(WCHAR)] = L'\0';
+        pusOut->Buffer = (PWSTR)(ULONG_PTR)(*pcbOffset);
         *pcbOffset += usIn.MaximumLength;
     }
     else
@@ -517,4 +523,71 @@ HRESULT RetrieveManagedPassword(PCWSTR pszUsername, std::wstring& password)
         LsaFreeMemory(pData);
     }
     return password.empty() ? E_FAIL : S_OK;
+}
+
+// Remove the managed password once the account uses the user's SSO password: the SSO password itself
+// is never stored on the machine (LSA secrets are readable by SYSTEM, i.e. by any local administrator).
+HRESULT DeleteManagedPassword(PCWSTR pszUsername)
+{
+    if (!pszUsername || !*pszUsername)
+    {
+        return E_INVALIDARG;
+    }
+
+    LSA_HANDLE hPolicy = nullptr;
+    HRESULT hr = OpenLsaPolicy(POLICY_CREATE_SECRET, &hPolicy);
+    if (FAILED(hr))
+    {
+        return hr;
+    }
+
+    std::wstring keyName = ManagedPasswordKeyName(pszUsername);
+    LSA_UNICODE_STRING lsaKey = {};
+    lsaKey.Buffer = &keyName[0];
+    lsaKey.Length = (USHORT)(keyName.length() * sizeof(WCHAR));
+    lsaKey.MaximumLength = lsaKey.Length;
+
+    // A null data pointer deletes the secret
+    NTSTATUS status = LsaStorePrivateData(hPolicy, &lsaKey, nullptr);
+    LsaClose(hPolicy);
+    if (status == STATUS_SUCCESS || status == STATUS_OBJECT_NAME_NOT_FOUND)
+    {
+        return S_OK;
+    }
+    return HRESULT_FROM_WIN32(LsaNtStatusToWinError(status));
+}
+
+// True when pszPassword is the current password of the local account (network logon, no profile load)
+BOOL LocalPasswordMatches(PCWSTR pszUsername, PCWSTR pszPassword)
+{
+    if (!pszUsername || !*pszUsername || !pszPassword)
+    {
+        return FALSE;
+    }
+
+    HANDLE hToken = nullptr;
+    if (LogonUserW(pszUsername, L".", pszPassword, LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, &hToken))
+    {
+        CloseHandle(hToken);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+// Change (not reset) the password when the old one is known: Windows then re-protects the user's DPAPI
+// master keys with the new password instead of losing access to them.
+HRESULT ChangeLocalUserPassword(PCWSTR pszUsername, PCWSTR pszOldPassword, PCWSTR pszNewPassword)
+{
+    if (!pszUsername || !*pszUsername || !pszOldPassword || !pszNewPassword)
+    {
+        return E_INVALIDARG;
+    }
+
+    // A null domain means "the caller's logon domain", which for LogonUI (SYSTEM) is not the local SAM and
+    // fails with ERROR_CANT_ACCESS_DOMAIN_INFO (1351): name this computer explicitly
+    WCHAR szComputer[MAX_COMPUTERNAME_LENGTH + 1] = {};
+    DWORD cchComputer = ARRAYSIZE(szComputer);
+    PCWSTR pszDomain = GetComputerNameW(szComputer, &cchComputer) ? szComputer : nullptr;
+    NET_API_STATUS status = NetUserChangePassword(pszDomain, pszUsername, pszOldPassword, pszNewPassword);
+    return (status == NERR_Success) ? S_OK : HRESULT_FROM_WIN32(status);
 }

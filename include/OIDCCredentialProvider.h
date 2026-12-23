@@ -91,6 +91,7 @@ static const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR s_rgCredProvFieldDescriptors[]
     { OIDCFI_LABEL,          CPFT_LARGE_TEXT,    const_cast<LPWSTR>(L"XPTO SSO"),      CPFG_CREDENTIAL_PROVIDER_LABEL },
     { OIDCFI_USERNAME,       CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"Username"),        CPFG_LOGON_USERNAME },
     { OIDCFI_PASSWORD,       CPFT_PASSWORD_TEXT, const_cast<LPWSTR>(L"Password"),        CPFG_LOGON_PASSWORD },
+    { OIDCFI_OTP,            CPFT_EDIT_TEXT,     const_cast<LPWSTR>(L"OTP"),             GUID_NULL },
     { OIDCFI_SUBMIT,         CPFT_SUBMIT_BUTTON, const_cast<LPWSTR>(L"Login"),           CPFG_LOGON_SUBMIT },
     { OIDCFI_FORGOT_PASSWORD, CPFT_COMMAND_LINK, const_cast<LPWSTR>(L"Contact IT for assistance"), CPFG_CREDENTIAL_PROVIDER_LINK },
 };

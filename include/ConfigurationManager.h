@@ -35,6 +35,7 @@ namespace OIDCCredentialProvider {
         bool lockoutDuration;
         bool provisionLocalUser;
         bool allowExistingLocalAccounts;
+        bool passwordLogin;            // tile accepts the SSO password (Keycloak password grant); empty = QR code
         std::wstring adminGroupClaim;
         std::wstring adminGroupName;
         DWORD adminElevationHours;

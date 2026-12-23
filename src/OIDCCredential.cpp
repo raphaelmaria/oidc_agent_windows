@@ -8,6 +8,7 @@
 #include "EventLogging.h"
 #include "ConfigurationManager.h"
 #include "ManagedAccounts.h"
+#include <algorithm>
 #include "DeviceAuthDialog.h"
 #include "resource.h"
 
@@ -143,6 +144,10 @@ HRESULT COIDCCredential::Initialize(
         {
             hr = _SetFieldString(OIDCFI_PASSWORD, L"");
         }
+        if (SUCCEEDED(hr))
+        {
+            hr = _SetFieldString(OIDCFI_OTP, L"");
+        }
     }
     else
     {
@@ -227,10 +232,12 @@ STDMETHODIMP COIDCCredential::GetFieldState(
             break;
         case OIDCFI_PASSWORD:
             {
-                // Device flow: the Keycloak password is entered on the user's phone/browser, never here.
-                // The field is only used as the local Windows password when JIT provisioning is disabled.
+                // With JIT provisioning the field takes the SSO password (validated in Keycloak, and the local
+                // password follows it); left empty, the sign-in falls back to the QR code (device flow).
+                // Without JIT provisioning it is the existing local Windows password.
                 auto& config = OIDCCredentialProvider::ConfigurationManager::GetInstance();
-                if (config.GetUISettings().showPasswordField && !config.GetAuthenticationSettings().provisionLocalUser)
+                auto authSettings = config.GetAuthenticationSettings();
+                if (config.GetUISettings().showPasswordField && (!authSettings.provisionLocalUser || authSettings.passwordLogin))
                 {
                     *pcpfs = CPFS_DISPLAY_IN_BOTH;
                 }
@@ -238,6 +245,15 @@ STDMETHODIMP COIDCCredential::GetFieldState(
                 {
                     *pcpfs = CPFS_HIDDEN;
                 }
+            }
+            break;
+        case OIDCFI_OTP:
+            {
+                // Only for the SSO password sign-in (Keycloak asks for it when the account has OTP)
+                auto& config = OIDCCredentialProvider::ConfigurationManager::GetInstance();
+                auto authSettings = config.GetAuthenticationSettings();
+                *pcpfs = (config.GetUISettings().showPasswordField && authSettings.provisionLocalUser && authSettings.passwordLogin)
+                    ? CPFS_DISPLAY_IN_SELECTED_TILE : CPFS_HIDDEN;
             }
             break;
         case OIDCFI_SUBMIT:
@@ -359,8 +375,16 @@ STDMETHODIMP COIDCCredential::GetSubmitButtonValue(DWORD dwFieldID, DWORD* pdwAd
     {
         CREDENTIAL_PROVIDER_FIELD_STATE cpfs = CPFS_HIDDEN;
         CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE cpfis = CPFIS_NONE;
-        GetFieldState(OIDCFI_PASSWORD, &cpfs, &cpfis);
-        *pdwAdjacentTo = (cpfs == CPFS_HIDDEN) ? OIDCFI_USERNAME : OIDCFI_PASSWORD;
+        GetFieldState(OIDCFI_OTP, &cpfs, &cpfis);
+        if (cpfs != CPFS_HIDDEN)
+        {
+            *pdwAdjacentTo = OIDCFI_OTP;
+        }
+        else
+        {
+            GetFieldState(OIDCFI_PASSWORD, &cpfs, &cpfis);
+            *pdwAdjacentTo = (cpfs == CPFS_HIDDEN) ? OIDCFI_USERNAME : OIDCFI_PASSWORD;
+        }
         hr = S_OK;
     }
     
@@ -435,6 +459,10 @@ STDMETHODIMP COIDCCredential::GetSerialization(
     std::vector<std::wstring> userGroups;
     std::wstring displayName;
     std::wstring localAccount;   // Windows account name: the login without the "@domain" part
+    std::wstring ssoPassword;    // password typed on the tile (SSO password sign-in); wiped in Cleanup
+    bool bPasswordLogin = false; // SSO password sign-in instead of the QR code (device flow)
+
+    m_bOfflineLogon = false;
 
     EnterCriticalSection(&m_csCredential);
 
@@ -492,7 +520,10 @@ STDMETHODIMP COIDCCredential::GetSerialization(
         
         if (ppwszOptionalStatusText)
         {
-            SHStrDup(L"System security validation failed. Contact IT support.", ppwszOptionalStatusText);
+            // Both checks in _ValidateNISTCompliance are throttling after failed attempts: say so
+            SHStrDup(m_dwFailedAttempts >= NIST_MAX_LOGIN_ATTEMPTS
+                ? L"Muitas tentativas com falha. Por segurança, aguarde e reinicie a tela de logon (Ctrl+Alt+Del) antes de tentar de novo."
+                : L"Aguarde 1 minuto antes de tentar de novo (proteção contra tentativas seguidas).", ppwszOptionalStatusText);
         }
         if (pcpsiOptionalStatusIcon)
         {
@@ -533,7 +564,13 @@ STDMETHODIMP COIDCCredential::GetSerialization(
             goto Cleanup;
         }
 
-        WriteEventLog(EVENTLOG_INFORMATION_TYPE, L"GetSerialization: Starting Keycloak device authorization");
+        // A password typed on the tile is the SSO (Keycloak) password; an empty one means "use the QR code"
+        if (authSettings.provisionLocalUser && authSettings.passwordLogin &&
+            m_rgFieldStrings[OIDCFI_PASSWORD] && wcslen(m_rgFieldStrings[OIDCFI_PASSWORD]) > 0)
+        {
+            ssoPassword = m_rgFieldStrings[OIDCFI_PASSWORD];
+            bPasswordLogin = true;
+        }
 
         auto auth = std::make_shared<COIDCAuthentication>();
         hr = auth->Initialize(oidcSettings.authority.c_str(), oidcSettings.clientId.c_str(), oidcSettings.clientSecret.c_str(), oidcSettings.tenantId.c_str());
@@ -541,6 +578,99 @@ STDMETHODIMP COIDCCredential::GetSerialization(
         {
             auth->SetScopes(oidcSettings.scopes);
         }
+
+        if (bPasswordLogin)
+        {
+            WriteEventLog(EVENTLOG_INFORMATION_TYPE, L"GetSerialization: Starting Keycloak password sign-in");
+            if (SUCCEEDED(hr))
+            {
+                // The OTP code is single use: send it and clear the field whatever the result
+                std::wstring otp = m_rgFieldStrings[OIDCFI_OTP] ? m_rgFieldStrings[OIDCFI_OTP] : L"";
+                otp.erase(std::remove_if(otp.begin(), otp.end(), [](wchar_t c) { return iswspace(c) != 0; }), otp.end());
+                hr = auth->AuthenticateWithPassword(pwszEnteredUsername, ssoPassword.c_str(), otp.c_str(), accessToken);
+                _SetFieldString(OIDCFI_OTP, L"");
+                if (m_pCredProvCredentialEvents)
+                {
+                    m_pCredProvCredentialEvents->SetFieldString(this, OIDCFI_OTP, L"");
+                }
+            }
+
+            if (FAILED(hr) && auth->LastFailureWasNetwork() &&
+                LocalUserExists(localAccount.c_str()) && IsProvisionedLocalUser(localAccount.c_str()))
+            {
+                // Keycloak unreachable (offline / VPN down): let Windows check the password against the local
+                // account, which holds the SSO password from the last online sign-in. Nothing is changed on the
+                // account (no re-enable, no admin grant): a disabled account stays disabled.
+                WriteEventLog(EVENTLOG_WARNING_TYPE, L"GetSerialization: Keycloak unreachable - offline sign-in with the local password");
+                _LogSecurityEvent(L"OfflineLogon", L"Keycloak unreachable, local password checked by Windows", NIST_EVENT_WARNING);
+                m_bOfflineLogon = true;
+                m_wstrUsername = localAccount;
+                _SecureZeroPassword();
+                m_wstrTempPassword = ssoPassword;
+                goto PackCredentials;
+            }
+
+            if (FAILED(hr))
+            {
+                WCHAR szErr[512];
+                swprintf_s(szErr, L"GetSerialization: Keycloak password sign-in failed with HRESULT=0x%08X (%s: %s)", hr,
+                    auth->GetLastErrorCode().c_str(), auth->GetLastErrorDescription().c_str());
+                WriteEventLog(EVENTLOG_ERROR_TYPE, szErr);
+
+                m_dwFailedAttempts++;
+                GetSystemTimeAsFileTime(&m_ftLastAttempt);
+                _LogSecurityEvent(L"AuthenticationFailed", L"Keycloak password sign-in failed", NIST_EVENT_WARNING);
+
+                *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+                if (ppwszOptionalStatusText)
+                {
+                    WCHAR szStatus[512];
+                    if (hr == HRESULT_FROM_WIN32(ERROR_LOGON_FAILURE))
+                    {
+                        // Keycloak's description tells "Invalid user credentials" from "Account disabled" /
+                        // "Account is not fully set up" (pending required action such as OTP setup)
+                        if (auth->GetLastErrorDescription().empty() || _wcsicmp(auth->GetLastErrorDescription().c_str(), L"Invalid user credentials") == 0)
+                        {
+                            // Keycloak answers the same for a wrong password, a missing/wrong OTP code and a
+                            // temporary brute-force lock
+                            swprintf_s(szStatus, L"O SSO recusou o login: senha ou código OTP inválidos. Se sua conta usa OTP, informe o código atual do app autenticador.");
+                        }
+                        else
+                        {
+                            swprintf_s(szStatus, L"O SSO recusou o login: %s", auth->GetLastErrorDescription().c_str());
+                        }
+                    }
+                    else if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+                    {
+                        swprintf_s(szStatus, L"O login com senha não está habilitado no client '%s' do Keycloak (Direct access grants). Deixe a senha em branco para entrar com o QR Code.",
+                            oidcSettings.clientId.c_str());
+                    }
+                    else if (hr == E_ACCESSDENIED)
+                    {
+                        swprintf_s(szStatus, L"O Keycloak recusou o client '%s' (%s). Verifique se o client está habilitado e se o client secret instalado é o atual.",
+                            oidcSettings.clientId.c_str(), auth->GetLastErrorDescription().c_str());
+                    }
+                    else if (auth->LastFailureWasNetwork())
+                    {
+                        swprintf_s(szStatus, L"Não foi possível contatar o SSO (erro 0x%08X) e esta conta ainda não existe neste computador. Conecte-se à rede para o primeiro acesso.", hr);
+                    }
+                    else
+                    {
+                        swprintf_s(szStatus, L"Falha no login com o SSO (erro 0x%08X): %s", hr, auth->GetLastErrorDescription().c_str());
+                    }
+                    SHStrDup(szStatus, ppwszOptionalStatusText);
+                }
+                if (pcpsiOptionalStatusIcon)
+                {
+                    *pcpsiOptionalStatusIcon = CPSI_ERROR;
+                }
+                hr = S_FALSE;
+                goto Cleanup;
+            }
+        }
+        else
+        {
+        WriteEventLog(EVENTLOG_INFORMATION_TYPE, L"GetSerialization: Starting Keycloak device authorization");
 
         DeviceAuthorization deviceAuth;
         if (SUCCEEDED(hr))
@@ -650,6 +780,7 @@ STDMETHODIMP COIDCCredential::GetSerialization(
             hr = S_FALSE;
             goto Cleanup;
         }
+        } // device flow (QR code)
 
         // Bind the Keycloak identity to the Windows account being signed in
         std::wstring preferredUsername, email;
@@ -691,7 +822,11 @@ STDMETHODIMP COIDCCredential::GetSerialization(
         // JIT Local User Provisioning with a managed (random, LSA-protected) local password
         if (authSettings.provisionLocalUser)
         {
-            hr = _PrepareManagedLocalAccount(localAccount.c_str(), displayName, authSettings.allowExistingLocalAccounts);
+            // SSO password sign-in: the local password becomes the SSO password (works offline later).
+            // QR code sign-in: managed random password kept in an LSA secret.
+            hr = bPasswordLogin
+                ? _SyncLocalAccountWithSsoPassword(localAccount.c_str(), displayName, ssoPassword, authSettings.allowExistingLocalAccounts)
+                : _PrepareManagedLocalAccount(localAccount.c_str(), displayName, authSettings.allowExistingLocalAccounts);
             if (FAILED(hr))
             {
                 WCHAR szErr[256];
@@ -748,6 +883,7 @@ STDMETHODIMP COIDCCredential::GetSerialization(
         }
     }
     
+PackCredentials:
     WriteEventLog(EVENTLOG_INFORMATION_TYPE, L"GetSerialization: Authentication confirmed, packing LSA logon credentials");
     
     // Create and pack LSA Negotiate/Kerberos logon credentials
@@ -757,8 +893,13 @@ STDMETHODIMP COIDCCredential::GetSerialization(
         if (SUCCEEDED(hr))
         {
             KERB_INTERACTIVE_UNLOCK_LOGON kiul;
-            std::wstring domain = m_wstrDomain.empty() ? L"." : m_wstrDomain;
-            hr = KerbInteractiveUnlockLogonInit(domain.c_str(), localAccount.c_str(), m_wstrTempPassword.c_str(), &kiul);
+            // The account is always a local one: qualify it with this computer's name (as the Microsoft
+            // sample provider does). m_wstrDomain is a leftover of the Azure AD flow (e-mail domain) and
+            // must not be used here.
+            WCHAR szComputer[MAX_COMPUTERNAME_LENGTH + 1] = {};
+            DWORD cchComputer = ARRAYSIZE(szComputer);
+            std::wstring domain = GetComputerNameW(szComputer, &cchComputer) ? std::wstring(szComputer) : std::wstring(L".");
+            hr = KerbInteractiveUnlockLogonInit(domain.c_str(), localAccount.c_str(), m_wstrTempPassword.c_str(), m_cpus, &kiul);
             if (SUCCEEDED(hr))
             {
                 hr = KerbInteractiveUnlockLogonPack(kiul, &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
@@ -804,6 +945,11 @@ Cleanup:
         CoTaskMemFree(pwszEnteredUsername);
     }
     
+    if (!ssoPassword.empty())
+    {
+        SecureZeroMemory(&ssoPassword[0], ssoPassword.length() * sizeof(WCHAR));
+    }
+
     WCHAR szResult[256];
     swprintf_s(szResult, L"GetSerialization: Exiting with HRESULT=0x%08X", hr);
     WriteEventLog(EVENTLOG_INFORMATION_TYPE, szResult);
@@ -856,7 +1002,25 @@ STDMETHODIMP COIDCCredential::ReportResult(
         
         if (ppwszOptionalStatusText)
         {
-            SHStrDup(L"Logon failed. Please contact your administrator.", ppwszOptionalStatusText);
+            // Show the NTSTATUS so support can tell the cause without reading the logs
+            WCHAR szStatus[256];
+            if (m_bOfflineLogon && (ntsStatus == STATUS_LOGON_FAILURE || ntsStatus == STATUS_WRONG_PASSWORD))
+            {
+                // Offline: the local password is the SSO password of the last online sign-in
+                swprintf_s(szStatus, L"Sem conexão com o SSO e a senha não confere com a do último login online neste computador. Se você trocou a senha do SSO, use a anterior ou conecte-se à rede.");
+            }
+            else if (m_bOfflineLogon)
+            {
+                swprintf_s(szStatus, L"Sem conexão com o SSO, e o Windows recusou o logon offline (código 0x%08X). A conta pode estar desativada.",
+                           (unsigned int)ntsStatus);
+            }
+            else
+            {
+                // The SSO step already succeeded here: it is Windows that refused the local logon
+                swprintf_s(szStatus, L"O SSO confirmou sua identidade, mas o Windows recusou o logon (código 0x%08X). Contate o suporte de TI.",
+                           (unsigned int)ntsStatus);
+            }
+            SHStrDup(szStatus, ppwszOptionalStatusText);
         }
         if (pcpsiOptionalStatusIcon)
         {
@@ -1056,6 +1220,83 @@ HRESULT COIDCCredential::_PrepareManagedLocalAccount(PCWSTR pszUsername, const s
         SecureZeroMemory(&secret[0], secret.length() * sizeof(WCHAR));
     }
     return hr;
+}
+
+// SSO password sign-in (Keycloak has just accepted ssoPassword): make the local account's password the SSO
+// password, so the next sign-in also works offline. The SSO password is never stored: once the account
+// follows it, the managed password (LSA secret) is deleted.
+HRESULT COIDCCredential::_SyncLocalAccountWithSsoPassword(PCWSTR pszUsername, const std::wstring& displayName,
+                                                          const std::wstring& ssoPassword, bool bAllowExistingAccounts)
+{
+    HRESULT hr = S_OK;
+    WCHAR szLog[256];
+
+    if (!LocalUserExists(pszUsername))
+    {
+        WriteEventLog(EVENTLOG_INFORMATION_TYPE, L"_SyncLocalAccountWithSsoPassword: Provisioning new local Windows account with the SSO password");
+        hr = ProvisionLocalUser(pszUsername, displayName.empty() ? pszUsername : displayName.c_str(), ssoPassword.c_str());
+        if (FAILED(hr))
+        {
+            // Usually the local password policy (length / complexity) refusing the SSO password: the account
+            // is still created with a managed password, it just will not work offline
+            swprintf_s(szLog, L"_SyncLocalAccountWithSsoPassword: Could not create the account with the SSO password (HRESULT=0x%08X) - using a managed password", hr);
+            WriteEventLog(EVENTLOG_WARNING_TYPE, szLog);
+            return _PrepareManagedLocalAccount(pszUsername, displayName, bAllowExistingAccounts);
+        }
+        _LogSecurityEvent(L"LocalUserProvisioned", L"Local account created for Keycloak user (SSO password)", NIST_EVENT_AUDIT);
+    }
+    else
+    {
+        if (!IsProvisionedLocalUser(pszUsername) && !bAllowExistingAccounts)
+        {
+            WriteEventLog(EVENTLOG_WARNING_TYPE, L"_SyncLocalAccountWithSsoPassword: Local account exists but was not provisioned by the OIDC provider (set authentication.allowExistingLocalAccounts to take it over)");
+            _LogSecurityEvent(L"UnmanagedAccountRefused", L"Refused to take over a local account not provisioned by the OIDC provider", NIST_EVENT_WARNING);
+            return E_ACCESSDENIED;
+        }
+
+        if (!LocalPasswordMatches(pszUsername, ssoPassword.c_str()))
+        {
+            bool bChanged = false;
+
+            // Coming from the QR code sign-in: the current password is the managed one, so it can be
+            // *changed* (Windows re-protects the user's DPAPI keys) instead of reset
+            std::wstring oldPassword;
+            if (SUCCEEDED(RetrieveManagedPassword(pszUsername, oldPassword)))
+            {
+                hr = ChangeLocalUserPassword(pszUsername, oldPassword.c_str(), ssoPassword.c_str());
+                bChanged = SUCCEEDED(hr);
+                if (!bChanged)
+                {
+                    swprintf_s(szLog, L"_SyncLocalAccountWithSsoPassword: Password change from the managed password failed (HRESULT=0x%08X) - resetting", hr);
+                    WriteEventLog(EVENTLOG_WARNING_TYPE, szLog);
+                }
+                SecureZeroMemory(&oldPassword[0], oldPassword.length() * sizeof(WCHAR));
+            }
+
+            if (!bChanged)
+            {
+                // The old password is unknown (the SSO password was changed in Keycloak): administrative reset.
+                // Data protected by the previous password (DPAPI: saved browser/app credentials) is lost.
+                hr = SetLocalUserPassword(pszUsername, ssoPassword.c_str());
+                if (FAILED(hr))
+                {
+                    swprintf_s(szLog, L"_SyncLocalAccountWithSsoPassword: Local password policy refused the SSO password (HRESULT=0x%08X) - using a managed password", hr);
+                    WriteEventLog(EVENTLOG_WARNING_TYPE, szLog);
+                    return _PrepareManagedLocalAccount(pszUsername, displayName, bAllowExistingAccounts);
+                }
+                WriteEventLog(EVENTLOG_WARNING_TYPE, L"_SyncLocalAccountWithSsoPassword: Local password reset to the new SSO password (previous password unknown)");
+            }
+
+            _LogSecurityEvent(L"LocalPasswordSynced", L"Local account password set to the user's SSO password", NIST_EVENT_AUDIT);
+        }
+    }
+
+    // The account now follows the SSO password: drop the managed one so no reusable secret stays on the machine
+    DeleteManagedPassword(pszUsername);
+
+    _SecureZeroPassword();
+    m_wstrTempPassword = ssoPassword;
+    return S_OK;
 }
 
 HRESULT COIDCCredential::_InitiateWHFBEnrollment()

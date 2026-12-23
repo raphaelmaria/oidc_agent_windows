@@ -34,5 +34,10 @@ segurança/Keycloak documentadas em [docs/REVISAO_WINDOWS11_KEYCLOAK_SEGURANCA.m
 ## Estado (2026-12-18)
 
 Feito: DLL funcional (device flow, JIT, elevação no logon); agente escrito e integrado ao build/MSI.
-Pendente: validar build e testes em Windows 11 real; job no Keycloak que tira do grupo após 24h;
-login offline; logoff de sessão aberta de conta desativada; assinatura de código; distribuição via Fleet.
+Build validado no Windows (VS 2022 Build Tools + WiX 6). Login por QR Code validado na VM de teste.
+Login com a senha do SSO + offline implementado (ver docs/AGENTE_OIDC.md), em teste.
+Pendente: job no Keycloak que tira do grupo após 24h; logoff de sessão aberta de conta desativada;
+assinatura de código; distribuição via Fleet; `upgradeCode` real no version.json.
+
+Na serialização para o LSA, os `Buffer` dos UNICODE_STRING são *offsets* relativos ao início do buffer
+e o pacote é Negotiate (Kerberos sozinho falha com conta local fora de domínio: 0xC000005E).

@@ -753,19 +753,23 @@ HRESULT COIDCCredentialProvider::_CreateDynamicFieldDescriptors()
         }
         if (SUCCEEDED(hr))
         {
-            hr = SHStrDupW(L"Username", &m_rgpwszFieldStrings[OIDCFI_USERNAME]);
+            hr = SHStrDupW(L"Usuário ou e-mail", &m_rgpwszFieldStrings[OIDCFI_USERNAME]);
         }
         if (SUCCEEDED(hr))
         {
-            hr = SHStrDupW(L"Password", &m_rgpwszFieldStrings[OIDCFI_PASSWORD]);
+            hr = SHStrDupW(L"Senha do SSO (em branco: QR Code)", &m_rgpwszFieldStrings[OIDCFI_PASSWORD]);
         }
         if (SUCCEEDED(hr))
         {
-            hr = SHStrDupW(L"Login", &m_rgpwszFieldStrings[OIDCFI_SUBMIT]);
+            hr = SHStrDupW(L"Código OTP de 6 dígitos (se sua conta usar)", &m_rgpwszFieldStrings[OIDCFI_OTP]);
         }
         if (SUCCEEDED(hr))
         {
-            hr = SHStrDupW(L"Contact IT for assistance", &m_rgpwszFieldStrings[OIDCFI_FORGOT_PASSWORD]);
+            hr = SHStrDupW(L"Entrar", &m_rgpwszFieldStrings[OIDCFI_SUBMIT]);
+        }
+        if (SUCCEEDED(hr))
+        {
+            hr = SHStrDupW(L"Precisa de ajuda? Contate o suporte de TI", &m_rgpwszFieldStrings[OIDCFI_FORGOT_PASSWORD]);
         }
         
         if (SUCCEEDED(hr))
@@ -775,6 +779,7 @@ HRESULT COIDCCredentialProvider::_CreateDynamicFieldDescriptors()
             m_rgFieldDescriptors[OIDCFI_LABEL] = { OIDCFI_LABEL, CPFT_LARGE_TEXT, m_rgpwszFieldStrings[OIDCFI_LABEL], CPFG_CREDENTIAL_PROVIDER_LABEL };
             m_rgFieldDescriptors[OIDCFI_USERNAME] = { OIDCFI_USERNAME, CPFT_EDIT_TEXT, m_rgpwszFieldStrings[OIDCFI_USERNAME], CPFG_LOGON_USERNAME };
             m_rgFieldDescriptors[OIDCFI_PASSWORD] = { OIDCFI_PASSWORD, CPFT_PASSWORD_TEXT, m_rgpwszFieldStrings[OIDCFI_PASSWORD], CPFG_LOGON_PASSWORD };
+            m_rgFieldDescriptors[OIDCFI_OTP] = { OIDCFI_OTP, CPFT_EDIT_TEXT, m_rgpwszFieldStrings[OIDCFI_OTP], GUID_NULL };
             m_rgFieldDescriptors[OIDCFI_SUBMIT] = { OIDCFI_SUBMIT, CPFT_SUBMIT_BUTTON, m_rgpwszFieldStrings[OIDCFI_SUBMIT], CPFG_LOGON_SUBMIT };
             m_rgFieldDescriptors[OIDCFI_FORGOT_PASSWORD] = { OIDCFI_FORGOT_PASSWORD, CPFT_COMMAND_LINK, m_rgpwszFieldStrings[OIDCFI_FORGOT_PASSWORD], CPFG_CREDENTIAL_PROVIDER_LINK };
         }

@@ -27,6 +27,7 @@
   "authentication": {
     "provisionLocalUser": true,
     "allowExistingLocalAccounts": false,
+    "passwordLogin": true,
     "adminGroupClaim": "groups",
     "adminGroupName": "windows-admin-24h",
     "adminElevationHours": 24,

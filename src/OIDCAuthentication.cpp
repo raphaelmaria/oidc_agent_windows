@@ -280,6 +280,103 @@ HRESULT COIDCAuthentication::StartDeviceAuthorization(DeviceAuthorization& devic
     return hr;
 }
 
+HRESULT COIDCAuthentication::AuthenticateWithPassword(PCWSTR pszUsername, PCWSTR pszPassword, PCWSTR pszOtp, std::wstring& accessToken)
+{
+    accessToken.clear();
+    m_wstrLastError.clear();
+    m_wstrLastErrorDescription.clear();
+    m_bLastNetworkFailure = false;
+
+    if (!m_bInitialized)
+    {
+        return E_UNEXPECTED;
+    }
+    if (!pszUsername || !*pszUsername || !pszPassword || !*pszPassword)
+    {
+        return E_INVALIDARG;
+    }
+
+    EnterCriticalSection(&m_csAuth);
+    HRESULT hr = S_OK;
+    std::wstring body;
+
+    try
+    {
+        std::wstring url = _BuildKeycloakEndpoint(L"token");
+
+        body = L"grant_type=password&username=" + _UrlEncode(pszUsername);
+        body += L"&password=" + _UrlEncode(pszPassword);
+        if (pszOtp && *pszOtp)
+        {
+            // Keycloak's direct grant OTP step reads "otp" (current) or "totp" (older releases)
+            std::wstring otp = _UrlEncode(pszOtp);
+            body += L"&otp=" + otp + L"&totp=" + otp;
+        }
+        body += L"&scope=" + _UrlEncode(m_wstrScopes.empty() ? std::wstring(L"openid profile email") : m_wstrScopes);
+        body += L"&";
+        _AppendClientCredentials(body);
+
+        PWSTR pwszResponse = nullptr;
+        hr = _MakeHTTPRequest(url.c_str(), L"POST", L"Content-Type: application/x-www-form-urlencoded\r\n", body.c_str(), &pwszResponse);
+
+        if (SUCCEEDED(hr) && pwszResponse)
+        {
+            if (SUCCEEDED(_ParseJSONResponse(pwszResponse, L"access_token", accessToken)) && !accessToken.empty())
+            {
+                hr = S_OK;
+                _LogAuthenticationEvent(L"KeycloakAuthSuccess", L"User authenticated with Keycloak (password grant)", NIST_EVENT_AUDIT);
+            }
+            else
+            {
+                _ParseJSONResponse(pwszResponse, L"error", m_wstrLastError);
+                _ParseJSONResponse(pwszResponse, L"error_description", m_wstrLastErrorDescription);
+
+                if (m_wstrLastError == L"invalid_grant")
+                {
+                    hr = HRESULT_FROM_WIN32(ERROR_LOGON_FAILURE);
+                }
+                else if (m_wstrLastError == L"invalid_client")
+                {
+                    hr = E_ACCESSDENIED;
+                }
+                else if (m_wstrLastError == L"unauthorized_client" || m_wstrLastError == L"unsupported_grant_type")
+                {
+                    hr = HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+                }
+                else
+                {
+                    hr = E_FAIL;
+                }
+
+                // Never log the password: only Keycloak's error code and description
+                std::wstring details = L"Keycloak refused the password grant: " + m_wstrLastError;
+                if (!m_wstrLastErrorDescription.empty()) details += L" - " + m_wstrLastErrorDescription;
+                _LogAuthenticationEvent(L"KeycloakAuthFailed", details.c_str(), NIST_EVENT_WARNING);
+            }
+            CoTaskMemFree(pwszResponse);
+        }
+        else
+        {
+            if (SUCCEEDED(hr)) hr = E_FAIL;
+            m_bLastNetworkFailure = true;
+            WCHAR szDetails[256];
+            swprintf_s(szDetails, L"Could not reach Keycloak token endpoint (HRESULT=0x%08X)", hr);
+            _LogAuthenticationEvent(L"KeycloakConnectFailed", szDetails, NIST_EVENT_WARNING);
+        }
+    }
+    catch (...)
+    {
+        hr = E_FAIL;
+    }
+
+    if (!body.empty())
+    {
+        SecureZeroMemory(&body[0], body.length() * sizeof(WCHAR));
+    }
+    LeaveCriticalSection(&m_csAuth);
+    return hr;
+}
+
 DevicePollResult COIDCAuthentication::PollDeviceToken(PCWSTR pszDeviceCode, std::wstring& accessToken, std::wstring& errorDescription)
 {
     accessToken.clear();
@@ -801,9 +898,16 @@ HRESULT COIDCAuthentication::_MakeHTTPRequest(PCWSTR pszUrl, PCWSTR pszMethod, P
         // Send request with UTF-8 payload
         DWORD dwDataLength = static_cast<DWORD>(utf8Data.length());
         LPVOID pPostData = (dwDataLength > 0) ? const_cast<char*>(utf8Data.data()) : WINHTTP_NO_REQUEST_DATA;
-        if (!WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, pPostData, dwDataLength, dwDataLength, 0))
+        BOOL bSent = WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, pPostData, dwDataLength, dwDataLength, 0);
+        DWORD dwSendError = bSent ? ERROR_SUCCESS : GetLastError();
+        // The body can carry the user's password (password grant) or the client secret
+        if (!utf8Data.empty())
         {
-            hr = HRESULT_FROM_WIN32(GetLastError());
+            SecureZeroMemory(&utf8Data[0], utf8Data.size());
+        }
+        if (!bSent)
+        {
+            hr = HRESULT_FROM_WIN32(dwSendError);
             goto Cleanup;
         }
         

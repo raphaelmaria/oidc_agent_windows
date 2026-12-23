@@ -99,5 +99,23 @@ Roteiro mínimo:
 - Job no Keycloak para remover do grupo após 24h (ex.: script com a Admin API agendado, ou event listener).
 - Um administrador da máquina (inclusive o temporário) pode parar o serviço; isso é inerente ao nível de
   privilégio concedido. Monitorar o estado do serviço via Fleet/osquery.
-- **Login offline ainda não resolvido**: o tile usa device flow (exige rede) e a senha local é gerenciada
-  (o usuário não a conhece), então fora da rede o usuário OIDC não entra. Fica para a próxima etapa.
+- **Login offline**: resolvido com o login pela senha do SSO (seção abaixo). Só funciona para quem já
+  entrou com senha, com rede, pelo menos uma vez naquela máquina.
+
+## Login com a senha do SSO
+
+O tile tem os campos usuário e senha:
+
+| Situação | O que acontece |
+| --- | --- |
+| Senha preenchida, Keycloak acessível | A DLL valida no Keycloak (`grant_type=password`). Se aceitar, a senha da conta local passa a ser a senha do SSO. |
+| Senha preenchida, Keycloak inacessível (erro de rede/TLS) | Login offline: o Windows confere a senha da conta local (a do SSO no último login online). Nada é alterado na conta: sem reativação, sem admin. |
+| Senha em branco | QR Code (device flow), como antes. A conta volta a usar uma senha gerenciada aleatória. |
+| Keycloak recusa (senha errada, conta desabilitada, ação pendente) | O tile mostra a descrição do Keycloak. **Não** há login offline nesse caso. |
+
+- A senha do SSO **não é guardada** na máquina. Quando a conta passa a seguir a senha do SSO, a senha gerenciada (LSA secret) é apagada.
+- Saindo do QR Code para a senha, a troca é uma *mudança* de senha (preserva DPAPI). Se a senha do SSO foi trocada no Keycloak, ou o usuário entrou pelo QR Code depois de usar a senha, a DLL não conhece a senha anterior e faz um *reset*: dados protegidos por DPAPI do usuário (senhas salvas em navegador/apps) são perdidos.
+- Se a política de senha local do Windows recusar a senha do SSO, a conta segue com a senha gerenciada (só funciona online).
+- Keycloak: no client `windows-login`, ligar **Direct access grants**. Esse fluxo não passa pelo MFA web.
+- OTP: o tile tem o campo "Código OTP". Para contas com OTP, o fluxo *direct grant* do Keycloak exige o código junto com a senha (enviado como `otp` e `totp`); sem ele a resposta é `invalid_grant: Invalid user credentials`, a mesma de senha errada. O OTP só é pedido no login online; offline vale só a senha local.
+- Configuração: `authentication.passwordLogin` no `settings.json` ou `HKLM\SOFTWARE\OIDCCredentialProvider\Configuration\PasswordLogin` (DWORD, `0` desliga e o tile volta a ser só QR Code).

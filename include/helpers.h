@@ -11,7 +11,8 @@ HRESULT GetStringRegKey(HKEY hKey, const std::wstring& strValueName, std::wstrin
 HRESULT SetStringRegKey(HKEY hKey, const std::wstring& strValueName, const std::wstring& strValue);
 std::wstring CreateGuidString();
 HRESULT FieldDescriptorCopy(const CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR& rcpfd, CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR* pcpfd);
-HRESULT KerbInteractiveUnlockLogonInit(PCWSTR pwzDomain, PCWSTR pwzUsername, PCWSTR pwzPassword, KERB_INTERACTIVE_UNLOCK_LOGON* pkiul);
+HRESULT KerbInteractiveUnlockLogonInit(PCWSTR pwzDomain, PCWSTR pwzUsername, PCWSTR pwzPassword,
+                                       CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, KERB_INTERACTIVE_UNLOCK_LOGON* pkiul);
 HRESULT KerbInteractiveUnlockLogonPack(const KERB_INTERACTIVE_UNLOCK_LOGON& rkiul, BYTE** prgb, DWORD* pcb);
 HRESULT RetrieveNegotiateAuthPackage(ULONG* pulAuthPackage);
 
@@ -29,6 +30,11 @@ BOOL IsProvisionedLocalUser(PCWSTR pszUsername);
 std::wstring GenerateManagedLocalPassword();
 HRESULT StoreManagedPassword(PCWSTR pszUsername, PCWSTR pszPassword);
 HRESULT RetrieveManagedPassword(PCWSTR pszUsername, std::wstring& password);
+HRESULT DeleteManagedPassword(PCWSTR pszUsername);
+
+// SSO password sign-in: the local password follows the user's Keycloak password
+BOOL LocalPasswordMatches(PCWSTR pszUsername, PCWSTR pszPassword);
+HRESULT ChangeLocalUserPassword(PCWSTR pszUsername, PCWSTR pszOldPassword, PCWSTR pszNewPassword);
 
 // Resource IDs
 #define IDB_TILE_IMAGE 101

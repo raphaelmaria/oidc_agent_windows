@@ -11,6 +11,7 @@ enum OIDC_FIELD_ID
     OIDCFI_LABEL,
     OIDCFI_USERNAME,
     OIDCFI_PASSWORD,
+    OIDCFI_OTP,              // Keycloak OTP code for the SSO password sign-in (optional)
     OIDCFI_SUBMIT,
     OIDCFI_FORGOT_PASSWORD,
     OIDCFI_NUM_FIELDS,
@@ -73,6 +74,7 @@ private:
     static bool _IdentityMatchesUsername(PCWSTR pszEnteredUsername, const std::wstring& preferredUsername, const std::wstring& email);
     static std::wstring _LocalAccountNameFromLogin(PCWSTR pszEnteredUsername);
     HRESULT _PrepareManagedLocalAccount(PCWSTR pszUsername, const std::wstring& displayName, bool bAllowExistingAccounts);
+    HRESULT _SyncLocalAccountWithSsoPassword(PCWSTR pszUsername, const std::wstring& displayName, const std::wstring& ssoPassword, bool bAllowExistingAccounts);
 
     // Hybrid OIDC authentication methods
     HRESULT _LaunchOIDCBrowserAuthentication(PCWSTR pwszUsername);
@@ -121,6 +123,7 @@ private:
     DWORD m_dwFailedAttempts;                                      // Failed authentication attempts
     FILETIME m_ftLastAttempt;                                      // Last authentication attempt
     BOOL m_bMFACompleted;                                          // MFA completion status
+    bool m_bOfflineLogon = false;                                  // last sign-in skipped Keycloak (unreachable)
     BOOL m_bWHFBEnrollmentStarted;                                 // WHFB enrollment status
     
     // Thread safety

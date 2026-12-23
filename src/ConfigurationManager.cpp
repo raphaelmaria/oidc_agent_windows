@@ -517,6 +517,17 @@ OIDCCredentialProvider::AuthenticationSettings OIDCCredentialProvider::Configura
     settings.lockoutDuration = GetBool(L"authentication", L"lockoutDuration", false);
     settings.provisionLocalUser = GetBool(L"authentication", L"provisionLocalUser", true);
     settings.allowExistingLocalAccounts = GetBool(L"authentication", L"allowExistingLocalAccounts", false);
+    // HKLM\...\Configuration\PasswordLogin (DWORD, set by the MSI / GPO) wins over settings.json
+    settings.passwordLogin = GetBool(L"authentication", L"passwordLogin", true);
+    {
+        DWORD dwValue = 0;
+        DWORD cbValue = sizeof(dwValue);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\OIDCCredentialProvider\\Configuration", L"PasswordLogin",
+                         RRF_RT_REG_DWORD, nullptr, &dwValue, &cbValue) == ERROR_SUCCESS)
+        {
+            settings.passwordLogin = (dwValue != 0);
+        }
+    }
     settings.adminGroupClaim = GetString(L"authentication", L"adminGroupClaim", L"groups");
     settings.adminGroupName = GetString(L"authentication", L"adminGroupName", L"windows-admin-24h");
     settings.adminElevationHours = GetDWORD(L"authentication", L"adminElevationHours", 24);
